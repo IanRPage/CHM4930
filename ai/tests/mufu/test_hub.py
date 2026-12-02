@@ -373,3 +373,77 @@ def test_fetch_pytorch_tag_skips_onnx_validation(tmp_path, monkeypatch):
     )
     with pytest.raises(FileNotFoundError, match="missing ONNX bundle manifest"):
         hub.load_tagged_version(directory, tag, "m", SEEDS)
+
+
+def test_populate_download_copies_and_revalidates_onnx(tmp_path, monkeypatch):
+    from mufu import onnx_bundle
+
+    tag = "v1.1.2"
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    write_run(snapshot)
+    write_run_folder(snapshot)
+    (snapshot / "version.json").write_text(
+        json.dumps({"tag": tag, "base_commit": COMMIT, "ai_tree": TREE})
+    )
+    source = snapshot / "onnx"
+    source.mkdir()
+    manifest = source / onnx_bundle.MANIFEST
+    members = [
+        {
+            kind: {"path": onnx_bundle.graph_name(0, kind)}
+            for kind in ("deterministic", "mc")
+        }
+    ]
+    manifest.write_text(json.dumps({"members": members}))
+    for entry in members[0].values():
+        (source / entry["path"]).write_bytes(entry["path"].encode())
+    validated = []
+
+    def validate(checkpoint_dir, model_name, *, bundle_dir=None):
+        directory = bundle_dir or checkpoint_dir / "onnx"
+        validated.append(directory)
+        assert model_name == "m"
+        assert (checkpoint_dir / "m_seed_0.pt").is_file()
+        state = json.loads((directory / manifest.name).read_text())
+        for entry in state["members"][0].values():
+            graph = entry["path"]
+            assert (directory / graph).read_bytes() == (source / graph).read_bytes()
+        return state
+
+    monkeypatch.setattr(onnx_bundle, "load_bundle", validate)
+    assert (
+        dict(hub.load_version(snapshot, "m", SEEDS, require_onnx=True).extra_files)[
+            "onnx/manifest.json"
+        ]
+        == manifest
+    )
+    validated.clear()
+
+    def populate():
+        return hub.populate_run_from_download(
+            snapshot, tag, runs_dir=tmp_path / "runs", model_name="m", seeds=SEEDS
+        )
+
+    out = populate()
+    bundle = out / "checkpoints" / "onnx"
+    downloaded, staged = validated
+    assert downloaded == source
+    assert staged.parent.parent == bundle.parent
+    assert staged != bundle
+    assert not staged.parent.exists()
+    assert {p.name: p.read_bytes() for p in bundle.iterdir()} == {
+        p.name: p.read_bytes() for p in source.iterdir()
+    }
+
+    validated.clear()
+    assert populate() == out
+    assert validated == [source, bundle]
+
+    local_graph = bundle / members[0]["mc"]["path"]
+    local_graph.write_bytes(b"local graph")
+    validated.clear()
+    with pytest.raises(ValueError, match="existing ONNX bundle differs"):
+        populate()
+    assert validated == [source]
+    assert local_graph.read_bytes() == b"local graph"
