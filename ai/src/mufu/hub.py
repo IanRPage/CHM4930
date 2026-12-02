@@ -490,7 +490,11 @@ def load_tagged_version(
 ) -> Version:
     """`load_version`, plus check `version.json` matches `tag` and checkpoint provenance."""
     version = load_version(
-        directory, model_name, seeds, include_onnx=include_onnx, require_onnx=require_onnx
+        directory,
+        model_name,
+        seeds,
+        include_onnx=include_onnx,
+        require_onnx=require_onnx,
     )
     info = json.loads((directory / VERSION_FILE).read_text())
     if info.get("tag") != tag:
@@ -531,7 +535,12 @@ def download_version(
 ) -> Version:
     snapshot_download(repo_id, revision=tag, local_dir=dest)
     return load_tagged_version(
-        dest, tag, model_name, seeds, include_onnx=include_onnx, require_onnx=require_onnx
+        dest,
+        tag,
+        model_name,
+        seeds,
+        include_onnx=include_onnx,
+        require_onnx=require_onnx,
     )
 
 
