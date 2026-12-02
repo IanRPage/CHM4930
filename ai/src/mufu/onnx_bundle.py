@@ -15,7 +15,7 @@ SCHEMA_VERSION = 1
 SEEDS = tuple(range(5))
 MANIFEST = "manifest.json"
 ENCODER = {"model": DEFAULT_MODEL_NAME, "revision": DEFAULT_REVISION, "freeze": True}
-SESSION = {"provider": "CPUExecutionProvider", "intra_op_num_threads": 1}
+SESSION = {"provider": "CPUExecutionProvider", "intra_op_num_threads": 2}
 BASE_INPUTS = {
     "embedding": ["float32", "B", 768],
     "fingerprint": ["float32", "B", FINGERPRINT_BITS],
