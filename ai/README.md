@@ -166,50 +166,16 @@ curl -s localhost:8000/predict -H "X-API-Key: $MUFU_API_KEY" \
 - **API keys:** `PYTHONPATH=src python -m mufu_server.keys add <name>` prints a key once
   and saves its hash (`~/.config/mufu/api_keys` or `--file <path>`); point
   `MUFU_API_KEYS_FILE` at that file.
-- **Settings:** `MUFU_HOST`, `MUFU_PORT`, `MUFU_DEVICE`, rate limit, timeout, and
-  `MUFU_HF_REPO` are configured in `src/mufu_server/config.py`. Startup fails loudly if
-  any checkpoint or fingerprint sidecar is missing or mismatched.
+- **Settings:** `MUFU_HOST`, `MUFU_PORT`, `MUFU_DEVICE`, `MUFU_RUNTIME`, rate limit,
+  timeout, and `MUFU_HF_REPO` are configured in `src/mufu_server/config.py`. Startup
+  fails loudly if any checkpoint or fingerprint sidecar is missing or mismatched.
 - **Serving from HF ([`CHM4930/mufu`](https://huggingface.co/CHM4930/mufu)):** set
-  `MUFU_HF_REPO=CHM4930/mufu` and `MUFU_MODEL_VERSION=<tag>`. Tunnel setup:
-  [`docs/hosting.md`](docs/hosting.md).
+  `MUFU_HF_REPO=CHM4930/mufu` and `MUFU_MODEL_VERSION=<tag>`. Tunnel and ONNX
+  deployment setup: [`docs/hosting.md`](docs/hosting.md).
 
 ## Testing
 
 ```
 pytest              # from anywhere in ai/
 pytest -m network   # also hit ChEMBL and MoleculeNet
-```
-
-### Serve MuFu with ONNX Runtime
-
-Run these commands from `ai/` with the dependencies in `environment.yml` installed.
-Download the promoted release with `python drivers/download_mufu.py` or use a
-complete local training run with its five checkpoints, calibration sidecars and
-`run.json`. The training commit must be present in the local Git history.
-
-```sh
-python drivers/export_onnx.py
-python drivers/verify_onnx.py
-```
-
-Both commands accept `--run-dir PATH`. Export writes ten graphs and a manifest
-under `checkpoints/onnx/`. Verification compares PyTorch and ONNX point values
-and calibration intervals, then exercises both runtimes through the HTTP API.
-
-Set `MUFU_CHECKPOINT_DIR` to the run's `checkpoints/` folder when starting the
-server. The default `MUFU_RUNTIME=auto` uses ONNX when `MUFU_DEVICE=cpu`, both
-`onnx` and `onnxruntime` are installed, and the checkpoint directory contains
-`onnx/`. Otherwise, it uses PyTorch. Set `MUFU_RUNTIME=pytorch` or
-`MUFU_RUNTIME=onnx` to force a runtime. Explicit ONNX mode requires
-`MUFU_DEVICE=cpu` and an `onnx/` bundle in the checkpoint directory or pinned
-Hugging Face tag.
-
-The frozen PyTorch MoLFormer encoder provides one batch of embeddings
-shared by all five ONNX members. The MC graphs take independent dropout keep
-masks generated from a request-local seed.
-
-To verify an offline release after generating `ensemble_metrics.csv`, run:
-
-```sh
-HF_HUB_OFFLINE=1 python drivers/publish_mufu.py patch --dry-run --tag v1.1.2 --require-onnx
 ```
