@@ -486,9 +486,12 @@ def load_tagged_version(
     seeds: Sequence[int] = SEEDS,
     *,
     include_onnx: bool = True,
+    require_onnx: bool = False,
 ) -> Version:
     """`load_version`, plus check `version.json` matches `tag` and checkpoint provenance."""
-    version = load_version(directory, model_name, seeds, include_onnx=include_onnx)
+    version = load_version(
+        directory, model_name, seeds, include_onnx=include_onnx, require_onnx=require_onnx
+    )
     info = json.loads((directory / VERSION_FILE).read_text())
     if info.get("tag") != tag:
         raise ValueError(
@@ -524,9 +527,12 @@ def download_version(
     seeds: Sequence[int] = SEEDS,
     *,
     include_onnx: bool = True,
+    require_onnx: bool = False,
 ) -> Version:
     snapshot_download(repo_id, revision=tag, local_dir=dest)
-    return load_tagged_version(dest, tag, model_name, seeds, include_onnx=include_onnx)
+    return load_tagged_version(
+        dest, tag, model_name, seeds, include_onnx=include_onnx, require_onnx=require_onnx
+    )
 
 
 def populate_run_from_download(

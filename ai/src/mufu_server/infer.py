@@ -214,18 +214,26 @@ def check_response(response: dict) -> None:
 
 def fetch_version(settings: Settings, seeds: Sequence[int] = SEEDS) -> Path:
     """
-    Return `<checkpoint_dir>/<tag>`, downloading the tag into it the first time.
+    Return `<checkpoint_dir>/<tag>`, downloading the tag if required files are missing.
     """
     tag, name = settings.model_version, settings.model_name
     if not TAG_PATTERN.fullmatch(tag):
         raise ValueError(f"MUFU_MODEL_VERSION {tag!r} isn't a vMAJOR.MINOR.PATCH tag")
     directory = settings.checkpoint_dir / tag
-    include_onnx = settings.runtime == "onnx"
+    use_onnx = settings.runtime == "onnx"
     try:
-        load_tagged_version(directory, tag, name, seeds, include_onnx=include_onnx)
+        load_tagged_version(
+            directory, tag, name, seeds, include_onnx=use_onnx, require_onnx=use_onnx
+        )
     except FileNotFoundError:
         download_version(
-            settings.hf_repo, tag, directory, name, seeds, include_onnx=include_onnx
+            settings.hf_repo,
+            tag,
+            directory,
+            name,
+            seeds,
+            include_onnx=use_onnx,
+            require_onnx=use_onnx,
         )
     return directory
 

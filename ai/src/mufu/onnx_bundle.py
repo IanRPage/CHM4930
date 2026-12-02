@@ -216,8 +216,12 @@ def load_bundle(
                     f"{path}: unexpected ONNX graph path {entry['path']!r}"
                 )
             graph = directory / name
-            if graph.is_symlink() or not graph.is_file():
-                raise ValueError(f"missing or unsafe ONNX graph: {graph}")
+            if graph.is_symlink():
+                raise ValueError(f"unsafe ONNX graph symlink: {graph}")
+            if not graph.exists():
+                raise FileNotFoundError(f"missing ONNX graph: {graph}")
+            if not graph.is_file():
+                raise ValueError(f"ONNX graph is not a regular file: {graph}")
             if entry["raw_sha256"] != raw_sha256(graph):
                 raise ValueError(f"{graph.name}: ONNX graph hash mismatch")
             prefix = "mc_" if kind == "mc" else ""

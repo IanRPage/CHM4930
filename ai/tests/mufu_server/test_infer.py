@@ -84,13 +84,13 @@ def test_load_predictor_rejects_missing_or_stale_files(
 def test_fetch_version_keeps_each_tag_in_its_own_folder(monkeypatch, tmp_path, runtime):
     downloads = []
 
-    def load(directory, *_, include_onnx):
-        assert include_onnx == (runtime == "onnx")
+    def load(directory, *_, include_onnx, require_onnx):
+        assert include_onnx == require_onnx == (runtime == "onnx")
         if directory not in [d[2] for d in downloads]:
             raise FileNotFoundError
 
-    def download(*args, include_onnx):
-        assert include_onnx == (runtime == "onnx")
+    def download(*args, include_onnx, require_onnx):
+        assert include_onnx == require_onnx == (runtime == "onnx")
         downloads.append(args)
 
     monkeypatch.setattr(infer, "load_tagged_version", load)

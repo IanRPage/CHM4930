@@ -38,6 +38,8 @@ from mufu.onnx_bundle import (
     write_manifest,
 )
 from mufu.onnx_runtime import mc_draws, session, validate_mc_spread
+from mufu_server.config import Settings
+from mufu_server.infer import fetch_version
 
 
 @pytest.fixture(scope="module")
@@ -237,6 +239,50 @@ def valid_bundle(checkpoints, exported_graphs):
     return checkpoints
 
 
+@pytest.mark.parametrize("missing", ["bundle", "graph"])
+def test_fetch_onnx_tag_repairs_incomplete_cache(
+    valid_bundle, tmp_path, monkeypatch, missing
+):
+    settings = Settings.from_env(
+        {
+            "MUFU_CHECKPOINT_DIR": str(tmp_path),
+            "MUFU_API_KEY": "test",
+            "MUFU_MODEL_VERSION": "v1.0.0",
+            "MUFU_HF_REPO": "test/mufu",
+            "MUFU_RUNTIME": "onnx",
+        }
+    )
+    directory = shutil.copytree(valid_bundle, tmp_path / settings.model_version)
+    (directory / "version.json").write_text(
+        json.dumps(
+            {
+                "tag": settings.model_version,
+                "base_commit": "a" * 40,
+                "ai_tree": "b" * 40,
+            }
+        )
+    )
+    bundle = directory / "onnx"
+    state = json.loads((bundle / MANIFEST).read_text())
+    graph = bundle / state["members"][0]["deterministic"]["path"]
+    if missing == "bundle":
+        shutil.rmtree(bundle)
+    else:
+        graph.unlink()
+
+    downloads = []
+
+    def download(repo_id, *, revision, local_dir):
+        downloads.append((repo_id, revision, local_dir))
+        shutil.copytree(valid_bundle / "onnx", local_dir / "onnx", dirs_exist_ok=True)
+
+    monkeypatch.setattr(hub, "snapshot_download", download)
+    assert fetch_version(settings) == directory
+    assert graph.is_file()
+    assert fetch_version(settings) == directory
+    assert downloads == [(settings.hf_repo, settings.model_version, directory)]
+
+
 def test_export_bundle_replaces_only_after_validation(
     valid_bundle, exported_graphs, tmp_path, monkeypatch
 ):
@@ -272,7 +318,6 @@ def test_export_bundle_replaces_only_after_validation(
 @pytest.mark.parametrize(
     ("defect", "message"),
     [
-        ("missing_graph", "missing or unsafe ONNX graph"),
         ("wrong_hash", "ONNX graph hash mismatch"),
         ("escaped_path", "unexpected ONNX graph path"),
         ("duplicate_seed", "expected five ordered ONNX members"),
@@ -333,6 +378,33 @@ def test_load_bundle_rejects_invalid_artifacts(valid_bundle, tmp_path, defect, m
         entry["raw_sha256"] = raw_sha256(graph)
     write_manifest(bundle, state)
     with pytest.raises(ValueError, match=message):
+        load_bundle(valid_bundle, bundle_dir=bundle)
+
+
+@pytest.mark.parametrize(
+    ("defect", "error", "message"),
+    [
+        ("missing", FileNotFoundError, "missing ONNX graph"),
+        ("symlink", ValueError, "unsafe ONNX graph symlink"),
+        ("dangling_symlink", ValueError, "unsafe ONNX graph symlink"),
+        ("directory", ValueError, "ONNX graph is not a regular file"),
+    ],
+)
+def test_load_bundle_rejects_invalid_graph_paths(
+    valid_bundle, tmp_path, defect, error, message
+):
+    bundle = shutil.copytree(valid_bundle / "onnx", tmp_path / "onnx")
+    state = json.loads((bundle / MANIFEST).read_text())
+    graph = bundle / state["members"][0]["deterministic"]["path"]
+    graph.unlink()
+    if defect == "symlink":
+        graph.symlink_to(valid_bundle / "onnx" / graph.name)
+    elif defect == "dangling_symlink":
+        graph.symlink_to(tmp_path / "absent.onnx")
+    elif defect == "directory":
+        graph.mkdir()
+
+    with pytest.raises(error, match=message):
         load_bundle(valid_bundle, bundle_dir=bundle)
 
 

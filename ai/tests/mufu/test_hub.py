@@ -334,10 +334,13 @@ def test_onnx_is_optional_for_legacy_versions(tmp_path):
         hub.load_version(tmp_path, "m", SEEDS, require_onnx=True)
 
 
-def test_fetch_pytorch_tag_skips_onnx_validation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("has_onnx_dir", [False, True])
+def test_fetch_pytorch_tag_skips_onnx_validation(tmp_path, monkeypatch, has_onnx_dir):
     tag = "v1.1.2"
     snapshot = tmp_path / "snapshot"
-    (snapshot / "onnx").mkdir(parents=True)
+    snapshot.mkdir()
+    if has_onnx_dir:
+        (snapshot / "onnx").mkdir()
     write_run(snapshot)
     (snapshot / "version.json").write_text(
         json.dumps({"tag": tag, "base_commit": COMMIT, "ai_tree": TREE})
@@ -363,7 +366,7 @@ def test_fetch_pytorch_tag_skips_onnx_validation(tmp_path, monkeypatch):
 
     monkeypatch.setattr(hub, "snapshot_download", download)
     assert fetch_version(settings, SEEDS) == directory
-    assert (directory / "onnx").is_dir()
+    assert (directory / "onnx").is_dir() == has_onnx_dir
     assert fetch_version(settings, SEEDS) == directory
     assert (
         hub.load_tagged_version(
@@ -371,8 +374,9 @@ def test_fetch_pytorch_tag_skips_onnx_validation(tmp_path, monkeypatch):
         ).extra_files
         == ()
     )
-    with pytest.raises(FileNotFoundError, match="missing ONNX bundle manifest"):
-        hub.load_tagged_version(directory, tag, "m", SEEDS)
+    if has_onnx_dir:
+        with pytest.raises(FileNotFoundError, match="missing ONNX bundle manifest"):
+            hub.load_tagged_version(directory, tag, "m", SEEDS)
 
 
 def test_populate_download_copies_and_revalidates_onnx(tmp_path, monkeypatch):
