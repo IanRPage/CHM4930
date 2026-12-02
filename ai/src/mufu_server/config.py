@@ -29,11 +29,11 @@ class Settings:
     max_batch_body_bytes: int = 65536
     busy_timeout_s: float = 10.0
     request_timeout_s: float = 30.0
-    runtime: str = "pytorch"
+    runtime: str = "auto"
 
     def __post_init__(self) -> None:
-        if self.runtime not in ("pytorch", "onnx"):
-            raise ValueError("MUFU_RUNTIME must be pytorch or onnx")
+        if self.runtime not in ("auto", "pytorch", "onnx"):
+            raise ValueError("MUFU_RUNTIME must be auto, pytorch, or onnx")
         if self.runtime == "onnx" and self.device != "cpu":
             raise ValueError("MUFU_RUNTIME=onnx requires MUFU_DEVICE=cpu")
         if not 0 < self.port < 65536:

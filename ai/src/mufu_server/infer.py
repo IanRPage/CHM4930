@@ -212,6 +212,15 @@ def check_response(response: dict) -> None:
         _check(_probability(p), f"toxicity {task}")
 
 
+def _onnx_deps_available() -> bool:
+    try:
+        import onnx  # noqa: F401
+        import onnxruntime  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def fetch_version(settings: Settings, seeds: Sequence[int] = SEEDS) -> Path:
     """
     Return `<checkpoint_dir>/<tag>`, downloading the tag if required files are missing.
@@ -220,10 +229,20 @@ def fetch_version(settings: Settings, seeds: Sequence[int] = SEEDS) -> Path:
     if not TAG_PATTERN.fullmatch(tag):
         raise ValueError(f"MUFU_MODEL_VERSION {tag!r} isn't a vMAJOR.MINOR.PATCH tag")
     directory = settings.checkpoint_dir / tag
-    use_onnx = settings.runtime == "onnx"
+    require_onnx = settings.runtime == "onnx"
+    include_onnx = require_onnx or (
+        settings.runtime == "auto"
+        and settings.device == "cpu"
+        and _onnx_deps_available()
+    )
     try:
         load_tagged_version(
-            directory, tag, name, seeds, include_onnx=use_onnx, require_onnx=use_onnx
+            directory,
+            tag,
+            name,
+            seeds,
+            include_onnx=include_onnx,
+            require_onnx=require_onnx,
         )
     except FileNotFoundError:
         download_version(
@@ -232,8 +251,8 @@ def fetch_version(settings: Settings, seeds: Sequence[int] = SEEDS) -> Path:
             directory,
             name,
             seeds,
-            include_onnx=use_onnx,
-            require_onnx=use_onnx,
+            include_onnx=include_onnx,
+            require_onnx=require_onnx,
         )
     return directory
 
@@ -251,7 +270,12 @@ def load_predictor(
     model_version = settings.model_version or (
         f"{name}_ensemble@{file_sha256(sidecar_path(directory, name))[:8]}"
     )
-    if settings.runtime == "onnx":
+    if settings.runtime == "onnx" or (
+        settings.runtime == "auto"
+        and settings.device == "cpu"
+        and (directory / "onnx").exists()
+        and _onnx_deps_available()
+    ):
         from mufu.onnx_bundle import SEEDS as ONNX_SEEDS
         from mufu.onnx_bundle import load_bundle
 

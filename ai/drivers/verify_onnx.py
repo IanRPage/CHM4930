@@ -36,7 +36,7 @@ from mufu.onnx_runtime import OnnxRuntime, flatten, mc_draws, validate_mc_spread
 from mufu.train import predict
 from mufu_server.app import create_app
 from mufu_server.config import Settings
-from mufu_server.infer import MC_SEED
+from mufu_server.infer import MC_SEED, OnnxPredictor
 
 FIXED = (
     "C",
@@ -173,7 +173,7 @@ def interval_parity(dataset, members, params, runtime):
 
 def http_contract(directory, tag):
     contract = {}
-    for mode in ("pytorch", "onnx"):
+    for mode in ("pytorch", "onnx", "auto"):
         settings = Settings.from_env(
             {
                 "MUFU_CHECKPOINT_DIR": str(directory),
@@ -191,6 +191,11 @@ def http_contract(directory, tag):
             require(
                 app.state.load_error is None, f"{mode} startup: {app.state.load_error}"
             )
+            if mode == "auto":
+                require(
+                    isinstance(app.state.predictor, OnnxPredictor),
+                    "auto did not select OnnxPredictor",
+                )
             require(
                 client.get("/health").json()
                 == {"status": "ready", "model_version": tag},

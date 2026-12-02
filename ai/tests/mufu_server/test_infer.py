@@ -80,25 +80,45 @@ def test_load_predictor_rejects_missing_or_stale_files(
         load_predictor(settings(ensemble_copy), smiles_encoder=encoder, seeds=SEEDS)
 
 
-@pytest.mark.parametrize("runtime", ["pytorch", "onnx"])
-def test_fetch_version_keeps_each_tag_in_its_own_folder(monkeypatch, tmp_path, runtime):
+@pytest.mark.parametrize(
+    ("runtime", "device", "deps_available", "expected_flags"),
+    [
+        ("pytorch", "cpu", None, (False, False)),
+        ("onnx", "cpu", None, (True, True)),
+        ("auto", "cpu", True, (True, False)),
+        ("auto", "cpu", False, (False, False)),
+        ("auto", "cuda", None, (False, False)),
+    ],
+)
+def test_fetch_version_keeps_each_tag_in_its_own_folder(
+    monkeypatch, tmp_path, runtime, device, deps_available, expected_flags
+):
     downloads = []
 
+    def check_deps():
+        assert deps_available is not None, "unexpected ONNX dependency check"
+        return deps_available
+
     def load(directory, *_, include_onnx, require_onnx):
-        assert include_onnx == require_onnx == (runtime == "onnx")
+        assert (include_onnx, require_onnx) == expected_flags
         if directory not in [d[2] for d in downloads]:
             raise FileNotFoundError
 
     def download(*args, include_onnx, require_onnx):
-        assert include_onnx == require_onnx == (runtime == "onnx")
+        assert (include_onnx, require_onnx) == expected_flags
         downloads.append(args)
 
     monkeypatch.setattr(infer, "load_tagged_version", load)
     monkeypatch.setattr(infer, "download_version", download)
+    monkeypatch.setattr(infer, "_onnx_deps_available", check_deps)
 
     for tag in ("v1.0.0", "v1.0.0", "v1.1.0"):
         pinned = settings(
-            tmp_path, hf_repo="org/mufu", model_version=tag, runtime=runtime
+            tmp_path,
+            hf_repo="org/mufu",
+            model_version=tag,
+            runtime=runtime,
+            device=device,
         )
         assert infer.fetch_version(pinned) == tmp_path / tag
     assert [d[:3] for d in downloads] == [

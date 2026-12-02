@@ -196,12 +196,17 @@ Both commands accept `--run-dir PATH`. Export writes ten graphs and a manifest
 under `checkpoints/onnx/`. Verification compares PyTorch and ONNX point values
 and calibration intervals, then exercises both runtimes through the HTTP API.
 
-Set `MUFU_CHECKPOINT_DIR` to the run's `checkpoints/` folder, then set
-`MUFU_RUNTIME=onnx` and `MUFU_DEVICE=cpu` when starting the server. PyTorch remains
-the default. The frozen PyTorch MoLFormer encoder provides one batch of embeddings
+Set `MUFU_CHECKPOINT_DIR` to the run's `checkpoints/` folder when starting the
+server. The default `MUFU_RUNTIME=auto` uses ONNX when `MUFU_DEVICE=cpu`, both
+`onnx` and `onnxruntime` are installed, and the checkpoint directory contains
+`onnx/`. Otherwise, it uses PyTorch. Set `MUFU_RUNTIME=pytorch` or
+`MUFU_RUNTIME=onnx` to force a runtime. Explicit ONNX mode requires
+`MUFU_DEVICE=cpu` and an `onnx/` bundle in the checkpoint directory or pinned
+Hugging Face tag.
+
+The frozen PyTorch MoLFormer encoder provides one batch of embeddings
 shared by all five ONNX members. The MC graphs take independent dropout keep
-masks generated from a request-local seed. A Hugging Face tag used with
-`MUFU_RUNTIME=onnx` must contain the `onnx/` bundle.
+masks generated from a request-local seed.
 
 To verify an offline release after generating `ensemble_metrics.csv`, run:
 
