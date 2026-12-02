@@ -122,6 +122,8 @@ def load_version(
     seeds: Sequence[int] = SEEDS,
     *,
     verify_git: bool = False,
+    require_onnx: bool = False,
+    include_onnx: bool = True,
 ) -> Version:
     """
     Raises unless the files are one committed run's complete, matching set.
@@ -229,6 +231,12 @@ def load_version(
             str(patch_sha256),
             patch_path=patch_path,
         )
+
+    if require_onnx or (include_onnx and (checkpoint_dir / "onnx").exists()):
+        from mufu.onnx_bundle import bundle_files, load_bundle
+
+        bundle = load_bundle(checkpoint_dir, model_name)
+        extra_files.extend(bundle_files(checkpoint_dir, bundle))
 
     ensemble = sidecar_path(checkpoint_dir, model_name)
     train_fps = train_fps_path(checkpoint_dir, model_name)
@@ -472,10 +480,15 @@ def upload_version(
 
 
 def load_tagged_version(
-    directory: Path, tag: str, model_name: str = "mufu", seeds: Sequence[int] = SEEDS
+    directory: Path,
+    tag: str,
+    model_name: str = "mufu",
+    seeds: Sequence[int] = SEEDS,
+    *,
+    include_onnx: bool = True,
 ) -> Version:
     """`load_version`, plus check `version.json` matches `tag` and checkpoint provenance."""
-    version = load_version(directory, model_name, seeds)
+    version = load_version(directory, model_name, seeds, include_onnx=include_onnx)
     info = json.loads((directory / VERSION_FILE).read_text())
     if info.get("tag") != tag:
         raise ValueError(
@@ -509,9 +522,11 @@ def download_version(
     dest: Path,
     model_name: str = "mufu",
     seeds: Sequence[int] = SEEDS,
+    *,
+    include_onnx: bool = True,
 ) -> Version:
     snapshot_download(repo_id, revision=tag, local_dir=dest)
-    return load_tagged_version(dest, tag, model_name, seeds)
+    return load_tagged_version(dest, tag, model_name, seeds, include_onnx=include_onnx)
 
 
 def populate_run_from_download(
@@ -581,6 +596,30 @@ def populate_run_from_download(
     for src in version.files:
         if not (dst := ckpt_dir / src.name).exists():
             shutil.copy2(src, dst)
+
+    if (downloaded_dir / "onnx").is_dir():
+        from mufu.onnx_bundle import load_bundle, raw_sha256
+
+        onnx_files = [
+            (rel, src) for rel, src in version.extra_files if rel.startswith("onnx/")
+        ]
+        onnx_dir = ckpt_dir / "onnx"
+        if onnx_dir.exists():
+            if any(
+                raw_sha256(src) != raw_sha256(ckpt_dir / rel) for rel, src in onnx_files
+            ):
+                raise ValueError(f"existing ONNX bundle differs from {tag}: {onnx_dir}")
+            load_bundle(ckpt_dir, model_name)
+        else:
+            from tempfile import TemporaryDirectory
+
+            with TemporaryDirectory(prefix=".onnx-download-", dir=ckpt_dir) as tmp:
+                stage = Path(tmp) / "onnx"
+                stage.mkdir()
+                for rel, src in onnx_files:
+                    shutil.copy2(src, stage / Path(rel).name)
+                load_bundle(ckpt_dir, model_name, bundle_dir=stage)
+                stage.rename(onnx_dir)
 
     if (dl_baselines := downloaded_dir / "baselines").is_dir():
         for rf_src in sorted(dl_baselines.glob("rf_*")):

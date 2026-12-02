@@ -1,4 +1,6 @@
 import json
+import shutil
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,6 +12,8 @@ from baseline.results import file_sha256, runs_path
 from mufu import hub
 from mufu.ensemble import EnsembleParams, save_ensemble
 from mufu.mc_dropout import ConformalParams, save_conformal
+from mufu_server.config import Settings
+from mufu_server.infer import fetch_version
 
 SEEDS = range(3)
 COMMIT = "a" * 40
@@ -321,3 +325,51 @@ def test_populate_run_from_legacy_download_synthesizes_run_json(tmp_path):
     assert meta["base_commit"] == COMMIT
     assert meta["ai_tree"] == TREE
     assert (out_dir / "checkpoints" / "m_ensemble.json").exists()
+
+
+def test_onnx_is_optional_for_legacy_versions(tmp_path):
+    write_run(tmp_path)
+    assert hub.load_version(tmp_path, "m", SEEDS).extra_files == ()
+    with pytest.raises(FileNotFoundError, match="missing ONNX bundle"):
+        hub.load_version(tmp_path, "m", SEEDS, require_onnx=True)
+
+
+def test_fetch_pytorch_tag_skips_onnx_validation(tmp_path, monkeypatch):
+    tag = "v1.1.2"
+    snapshot = tmp_path / "snapshot"
+    (snapshot / "onnx").mkdir(parents=True)
+    write_run(snapshot)
+    (snapshot / "version.json").write_text(
+        json.dumps({"tag": tag, "base_commit": COMMIT, "ai_tree": TREE})
+    )
+    for package in ("onnx", "onnxruntime", "onnxscript"):
+        monkeypatch.setitem(sys.modules, package, None)
+
+    settings = Settings.from_env(
+        {
+            "MUFU_CHECKPOINT_DIR": str(tmp_path / "models"),
+            "MUFU_API_KEY": "test",
+            "MUFU_MODEL_NAME": "m",
+            "MUFU_MODEL_VERSION": tag,
+            "MUFU_HF_REPO": "test/mufu",
+            "MUFU_RUNTIME": "pytorch",
+        }
+    )
+    directory = settings.checkpoint_dir / tag
+
+    def download(repo_id, *, revision, local_dir):
+        assert (repo_id, revision, local_dir) == (settings.hf_repo, tag, directory)
+        shutil.copytree(snapshot, local_dir)
+
+    monkeypatch.setattr(hub, "snapshot_download", download)
+    assert fetch_version(settings, SEEDS) == directory
+    assert (directory / "onnx").is_dir()
+    assert fetch_version(settings, SEEDS) == directory
+    assert (
+        hub.load_tagged_version(
+            directory, tag, "m", SEEDS, include_onnx=False
+        ).extra_files
+        == ()
+    )
+    with pytest.raises(FileNotFoundError, match="missing ONNX bundle manifest"):
+        hub.load_tagged_version(directory, tag, "m", SEEDS)

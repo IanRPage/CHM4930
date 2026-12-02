@@ -179,3 +179,32 @@ curl -s localhost:8000/predict -H "X-API-Key: $MUFU_API_KEY" \
 pytest              # from anywhere in ai/
 pytest -m network   # also hit ChEMBL and MoleculeNet
 ```
+
+### Serve MuFu with ONNX Runtime
+
+Run these commands from `ai/` with the dependencies in `environment.yml` installed.
+Download the promoted release with `python drivers/download_mufu.py` or use a
+complete local training run with its five checkpoints, calibration sidecars and
+`run.json`. The training commit must be present in the local Git history.
+
+```sh
+python drivers/export_onnx.py
+python drivers/verify_onnx.py
+```
+
+Both commands accept `--run-dir PATH`. Export writes ten graphs and a manifest
+under `checkpoints/onnx/`. Verification compares PyTorch and ONNX point values
+and calibration intervals, then exercises both runtimes through the HTTP API.
+
+Set `MUFU_CHECKPOINT_DIR` to the run's `checkpoints/` folder, then set
+`MUFU_RUNTIME=onnx` and `MUFU_DEVICE=cpu` when starting the server. PyTorch remains
+the default. The frozen PyTorch MoLFormer encoder provides one batch of embeddings
+shared by all five ONNX members. The MC graphs take independent dropout keep
+masks generated from a request-local seed. A Hugging Face tag used with
+`MUFU_RUNTIME=onnx` must contain the `onnx/` bundle.
+
+To verify an offline release after generating `ensemble_metrics.csv`, run:
+
+```sh
+HF_HUB_OFFLINE=1 python drivers/publish_mufu.py patch --dry-run --tag v1.1.2 --require-onnx
+```

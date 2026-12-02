@@ -29,8 +29,13 @@ class Settings:
     max_batch_body_bytes: int = 65536
     busy_timeout_s: float = 10.0
     request_timeout_s: float = 30.0
+    runtime: str = "pytorch"
 
     def __post_init__(self) -> None:
+        if self.runtime not in ("pytorch", "onnx"):
+            raise ValueError("MUFU_RUNTIME must be pytorch or onnx")
+        if self.runtime == "onnx" and self.device != "cpu":
+            raise ValueError("MUFU_RUNTIME=onnx requires MUFU_DEVICE=cpu")
         if not 0 < self.port < 65536:
             raise ValueError("MUFU_PORT must be between 1 and 65535")
         if not (math.isfinite(self.request_timeout_s) and self.request_timeout_s > 0):
@@ -56,6 +61,7 @@ class Settings:
             "host": ("MUFU_HOST", str),
             "port": ("MUFU_PORT", int),
             "device": ("MUFU_DEVICE", str),
+            "runtime": ("MUFU_RUNTIME", str),
             "rate_limit_per_minute": ("MUFU_RATE_LIMIT_PER_MINUTE", int),
             "request_timeout_s": ("MUFU_REQUEST_TIMEOUT_S", float),
             "max_batch_size": ("MUFU_MAX_BATCH_SIZE", int),

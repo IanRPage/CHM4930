@@ -80,18 +80,26 @@ def test_load_predictor_rejects_missing_or_stale_files(
         load_predictor(settings(ensemble_copy), smiles_encoder=encoder, seeds=SEEDS)
 
 
-def test_fetch_version_keeps_each_tag_in_its_own_folder(monkeypatch, tmp_path):
+@pytest.mark.parametrize("runtime", ["pytorch", "onnx"])
+def test_fetch_version_keeps_each_tag_in_its_own_folder(monkeypatch, tmp_path, runtime):
     downloads = []
 
-    def load(directory, *_):
+    def load(directory, *_, include_onnx):
+        assert include_onnx == (runtime == "onnx")
         if directory not in [d[2] for d in downloads]:
             raise FileNotFoundError
 
+    def download(*args, include_onnx):
+        assert include_onnx == (runtime == "onnx")
+        downloads.append(args)
+
     monkeypatch.setattr(infer, "load_tagged_version", load)
-    monkeypatch.setattr(infer, "download_version", lambda *a: downloads.append(a))
+    monkeypatch.setattr(infer, "download_version", download)
 
     for tag in ("v1.0.0", "v1.0.0", "v1.1.0"):
-        pinned = settings(tmp_path, hf_repo="org/mufu", model_version=tag)
+        pinned = settings(
+            tmp_path, hf_repo="org/mufu", model_version=tag, runtime=runtime
+        )
         assert infer.fetch_version(pinned) == tmp_path / tag
     assert [d[:3] for d in downloads] == [
         ("org/mufu", "v1.0.0", tmp_path / "v1.0.0"),
