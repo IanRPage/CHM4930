@@ -166,12 +166,12 @@ curl -s localhost:8000/predict -H "X-API-Key: $MUFU_API_KEY" \
 - **API keys:** `PYTHONPATH=src python -m mufu_server.keys add <name>` prints a key once
   and saves its hash (`~/.config/mufu/api_keys` or `--file <path>`); point
   `MUFU_API_KEYS_FILE` at that file.
-- **Settings:** `MUFU_HOST`, `MUFU_PORT`, `MUFU_DEVICE`, rate limit, timeout, and
-  `MUFU_HF_REPO` are configured in `src/mufu_server/config.py`. Startup fails loudly if
-  any checkpoint or fingerprint sidecar is missing or mismatched.
+- **Settings:** `MUFU_HOST`, `MUFU_PORT`, `MUFU_DEVICE`, `MUFU_RUNTIME`, rate limit,
+  timeout, and `MUFU_HF_REPO` are configured in `src/mufu_server/config.py`. Startup
+  fails loudly if any checkpoint or fingerprint sidecar is missing or mismatched.
 - **Serving from HF ([`CHM4930/mufu`](https://huggingface.co/CHM4930/mufu)):** set
-  `MUFU_HF_REPO=CHM4930/mufu` and `MUFU_MODEL_VERSION=<tag>`. Tunnel setup:
-  [`docs/hosting.md`](docs/hosting.md).
+  `MUFU_HF_REPO=CHM4930/mufu` and `MUFU_MODEL_VERSION=<tag>`. Tunnel and ONNX
+  deployment setup: [`docs/hosting.md`](docs/hosting.md).
 
 ## Testing
 

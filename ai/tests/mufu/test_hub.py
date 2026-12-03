@@ -1,4 +1,6 @@
 import json
+import shutil
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,6 +12,8 @@ from baseline.results import file_sha256, runs_path
 from mufu import hub
 from mufu.ensemble import EnsembleParams, save_ensemble
 from mufu.mc_dropout import ConformalParams, save_conformal
+from mufu_server.config import Settings
+from mufu_server.infer import fetch_version
 
 SEEDS = range(3)
 COMMIT = "a" * 40
@@ -321,3 +325,129 @@ def test_populate_run_from_legacy_download_synthesizes_run_json(tmp_path):
     assert meta["base_commit"] == COMMIT
     assert meta["ai_tree"] == TREE
     assert (out_dir / "checkpoints" / "m_ensemble.json").exists()
+
+
+def test_onnx_is_optional_for_legacy_versions(tmp_path):
+    write_run(tmp_path)
+    assert hub.load_version(tmp_path, "m", SEEDS).extra_files == ()
+    with pytest.raises(FileNotFoundError, match="missing ONNX bundle"):
+        hub.load_version(tmp_path, "m", SEEDS, require_onnx=True)
+
+
+@pytest.mark.parametrize("has_onnx_dir", [False, True])
+def test_fetch_pytorch_tag_skips_onnx_validation(tmp_path, monkeypatch, has_onnx_dir):
+    tag = "v1.1.2"
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    if has_onnx_dir:
+        (snapshot / "onnx").mkdir()
+    write_run(snapshot)
+    (snapshot / "version.json").write_text(
+        json.dumps({"tag": tag, "base_commit": COMMIT, "ai_tree": TREE})
+    )
+    for package in ("onnx", "onnxruntime", "onnxscript"):
+        monkeypatch.setitem(sys.modules, package, None)
+
+    settings = Settings.from_env(
+        {
+            "MUFU_CHECKPOINT_DIR": str(tmp_path / "models"),
+            "MUFU_API_KEY": "test",
+            "MUFU_MODEL_NAME": "m",
+            "MUFU_MODEL_VERSION": tag,
+            "MUFU_HF_REPO": "test/mufu",
+            "MUFU_RUNTIME": "pytorch",
+        }
+    )
+    directory = settings.checkpoint_dir / tag
+
+    def download(repo_id, *, revision, local_dir):
+        assert (repo_id, revision, local_dir) == (settings.hf_repo, tag, directory)
+        shutil.copytree(snapshot, local_dir)
+
+    monkeypatch.setattr(hub, "snapshot_download", download)
+    assert fetch_version(settings, SEEDS) == directory
+    assert (directory / "onnx").is_dir() == has_onnx_dir
+    assert fetch_version(settings, SEEDS) == directory
+    assert (
+        hub.load_tagged_version(
+            directory, tag, "m", SEEDS, include_onnx=False
+        ).extra_files
+        == ()
+    )
+    if has_onnx_dir:
+        with pytest.raises(FileNotFoundError, match="missing ONNX bundle manifest"):
+            hub.load_tagged_version(directory, tag, "m", SEEDS)
+
+
+def test_populate_download_copies_and_revalidates_onnx(tmp_path, monkeypatch):
+    from mufu import onnx_bundle
+
+    tag = "v1.1.2"
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    write_run(snapshot)
+    write_run_folder(snapshot)
+    (snapshot / "version.json").write_text(
+        json.dumps({"tag": tag, "base_commit": COMMIT, "ai_tree": TREE})
+    )
+    source = snapshot / "onnx"
+    source.mkdir()
+    manifest = source / onnx_bundle.MANIFEST
+    members = [
+        {
+            kind: {"path": onnx_bundle.graph_name(0, kind)}
+            for kind in ("deterministic", "mc")
+        }
+    ]
+    manifest.write_text(json.dumps({"members": members}))
+    for entry in members[0].values():
+        (source / entry["path"]).write_bytes(entry["path"].encode())
+    validated = []
+
+    def validate(checkpoint_dir, model_name, *, bundle_dir=None):
+        directory = bundle_dir or checkpoint_dir / "onnx"
+        validated.append(directory)
+        assert model_name == "m"
+        assert (checkpoint_dir / "m_seed_0.pt").is_file()
+        state = json.loads((directory / manifest.name).read_text())
+        for entry in state["members"][0].values():
+            graph = entry["path"]
+            assert (directory / graph).read_bytes() == (source / graph).read_bytes()
+        return state
+
+    monkeypatch.setattr(onnx_bundle, "load_bundle", validate)
+    assert (
+        dict(hub.load_version(snapshot, "m", SEEDS, require_onnx=True).extra_files)[
+            "onnx/manifest.json"
+        ]
+        == manifest
+    )
+    validated.clear()
+
+    def populate():
+        return hub.populate_run_from_download(
+            snapshot, tag, runs_dir=tmp_path / "runs", model_name="m", seeds=SEEDS
+        )
+
+    out = populate()
+    bundle = out / "checkpoints" / "onnx"
+    downloaded, staged = validated
+    assert downloaded == source
+    assert staged.parent.parent == bundle.parent
+    assert staged != bundle
+    assert not staged.parent.exists()
+    assert {p.name: p.read_bytes() for p in bundle.iterdir()} == {
+        p.name: p.read_bytes() for p in source.iterdir()
+    }
+
+    validated.clear()
+    assert populate() == out
+    assert validated == [source, bundle]
+
+    local_graph = bundle / members[0]["mc"]["path"]
+    local_graph.write_bytes(b"local graph")
+    validated.clear()
+    with pytest.raises(ValueError, match="existing ONNX bundle differs"):
+        populate()
+    assert validated == [source]
+    assert local_graph.read_bytes() == b"local graph"

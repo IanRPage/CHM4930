@@ -43,3 +43,30 @@ def test_from_env_reads_overrides():
 def test_invalid_settings_fail_fast(env, match):
     with pytest.raises(ValueError, match=match):
         Settings.from_env(env)
+
+
+def test_runtime_defaults_to_auto():
+    assert Settings.from_env(REQUIRED).runtime == "auto"
+
+
+@pytest.mark.parametrize(
+    ("mode", "device"),
+    [("auto", "cpu"), ("pytorch", "cpu"), ("onnx", "cpu"), ("auto", "cuda")],
+)
+def test_runtime_overrides(mode, device):
+    settings = Settings.from_env(
+        {**REQUIRED, "MUFU_RUNTIME": mode, "MUFU_DEVICE": device}
+    )
+    assert (settings.runtime, settings.device) == (mode, device)
+
+
+@pytest.mark.parametrize(
+    ("mode", "device", "message"),
+    [
+        ("other", "cpu", "MUFU_RUNTIME must be auto, pytorch, or onnx"),
+        ("onnx", "cuda", "MUFU_RUNTIME=onnx requires MUFU_DEVICE=cpu"),
+    ],
+)
+def test_invalid_runtime_combinations(mode, device, message):
+    with pytest.raises(ValueError, match=message):
+        Settings.from_env({**REQUIRED, "MUFU_RUNTIME": mode, "MUFU_DEVICE": device})

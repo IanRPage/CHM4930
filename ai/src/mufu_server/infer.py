@@ -82,10 +82,7 @@ class Predictor:
         if len(dataset) == 0:
             raise InvalidSmiles(smiles)
 
-        # RNG and encoder's embedding cache shared across threads
-        with self._lock, torch.random.fork_rng(devices=[]):
-            torch.manual_seed(MC_SEED)
-            preds = predict_with_ensemble_intervals(self.members, dataset, self.params)
+        preds = self._predict_dataset(dataset)
 
         return self._build_response(
             preds, 0, dataset.smiles[0], dataset.fingerprints[0]
@@ -105,9 +102,7 @@ class Predictor:
         if len(dataset) == 0:
             return [None] * n
 
-        with self._lock, torch.random.fork_rng(devices=[]):
-            torch.manual_seed(MC_SEED)
-            preds = predict_with_ensemble_intervals(self.members, dataset, self.params)
+        preds = self._predict_dataset(dataset)
 
         results: list[dict | None] = [None] * n
         for row, i in enumerate(dataset.sources["in_row"]):
@@ -115,6 +110,12 @@ class Predictor:
                 preds, row, dataset.smiles[row], dataset.fingerprints[row]
             )
         return results
+
+    def _predict_dataset(self, dataset: MuFuDataset) -> dict:
+        # RNG and encoder's embedding cache shared across threads
+        with self._lock, torch.random.fork_rng(devices=[]):
+            torch.manual_seed(MC_SEED)
+            return predict_with_ensemble_intervals(self.members, dataset, self.params)
 
     def _build_response(self, preds: dict, row: int, smiles: str, fingerprint) -> dict:
         pct = round(COVERAGE * 100)
@@ -149,6 +150,16 @@ class Predictor:
         }
         check_response(response)
         return response
+
+
+class OnnxPredictor(Predictor):
+    def __init__(self, runtime, params: EnsembleParams, model_version: str):
+        self.runtime = runtime
+        super().__init__(runtime.sessions, params, model_version)
+
+    def _predict_dataset(self, dataset: MuFuDataset) -> dict:
+        with self._lock:
+            return self.runtime.predict_dataset(dataset)
 
 
 def _finite(value) -> float | None:
@@ -201,18 +212,48 @@ def check_response(response: dict) -> None:
         _check(_probability(p), f"toxicity {task}")
 
 
+def _onnx_deps_available() -> bool:
+    try:
+        import onnx  # noqa: F401
+        import onnxruntime  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def fetch_version(settings: Settings, seeds: Sequence[int] = SEEDS) -> Path:
     """
-    Return `<checkpoint_dir>/<tag>`, downloading the tag into it the first time.
+    Return `<checkpoint_dir>/<tag>`, downloading the tag if required files are missing.
     """
     tag, name = settings.model_version, settings.model_name
     if not TAG_PATTERN.fullmatch(tag):
         raise ValueError(f"MUFU_MODEL_VERSION {tag!r} isn't a vMAJOR.MINOR.PATCH tag")
     directory = settings.checkpoint_dir / tag
+    require_onnx = settings.runtime == "onnx"
+    include_onnx = require_onnx or (
+        settings.runtime == "auto"
+        and settings.device == "cpu"
+        and _onnx_deps_available()
+    )
     try:
-        load_tagged_version(directory, tag, name, seeds)
+        load_tagged_version(
+            directory,
+            tag,
+            name,
+            seeds,
+            include_onnx=include_onnx,
+            require_onnx=require_onnx,
+        )
     except FileNotFoundError:
-        download_version(settings.hf_repo, tag, directory, name, seeds)
+        download_version(
+            settings.hf_repo,
+            tag,
+            directory,
+            name,
+            seeds,
+            include_onnx=include_onnx,
+            require_onnx=require_onnx,
+        )
     return directory
 
 
@@ -226,6 +267,31 @@ def load_predictor(
     # file checks first, before the slow MolFormer load
     paths = member_paths(directory, name, seeds)
     params = load_ensemble_params(paths, directory, name)
+    model_version = settings.model_version or (
+        f"{name}_ensemble@{file_sha256(sidecar_path(directory, name))[:8]}"
+    )
+    if settings.runtime == "onnx" or (
+        settings.runtime == "auto"
+        and settings.device == "cpu"
+        and (directory / "onnx").exists()
+        and _onnx_deps_available()
+    ):
+        from mufu.onnx_bundle import SEEDS as ONNX_SEEDS
+        from mufu.onnx_bundle import load_bundle
+
+        if tuple(seeds) != ONNX_SEEDS:
+            raise ValueError("ONNX requires the five ordered MuFu seeds")
+        bundle = load_bundle(directory, name)
+        from mufu.onnx_runtime import OnnxRuntime
+
+        runtime = OnnxRuntime(
+            directory,
+            bundle,
+            params,
+            smiles_encoder or SmilesEncoder(freeze=True, cache_embeddings=False),
+            mc_seed=MC_SEED,
+        )
+        return OnnxPredictor(runtime, params, model_version)
     members = load_members(
         paths, smiles_encoder or SmilesEncoder(freeze=True), device=settings.device
     )
@@ -234,6 +300,5 @@ def load_predictor(
     return Predictor(
         members=members,
         params=params,
-        model_version=settings.model_version
-        or f"{name}_ensemble@{file_sha256(sidecar_path(directory, name))[:8]}",
+        model_version=model_version,
     )
